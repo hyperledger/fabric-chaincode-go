@@ -201,7 +201,7 @@ type ChaincodeStubInterface interface {
 	// SplitCompositeKey splits the specified key into attributes on which the
 	// composite key was formed. Composite keys found during range queries
 	// or partial composite key queries can therefore be split into their
-	// composite parts.
+	// composite parts. It returns an error if no object type is found in the key.
 	SplitCompositeKey(compositeKey string) (string, []string, error)
 
 	// GetQueryResult performs a "rich" query against a state database. It is
