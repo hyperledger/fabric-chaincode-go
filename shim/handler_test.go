@@ -10,6 +10,8 @@ import (
 	"github.com/hyperledger/fabric-chaincode-go/v2/shim/internal/mock"
 	"github.com/hyperledger/fabric-protos-go-apiv2/peer"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 //go:generate counterfeiter -o internal/mock/peer_chaincode_stream.go --fake-name PeerChaincodeStream . peerChaincodeStream
@@ -292,4 +294,79 @@ func TestHandlePeerCalls(t *testing.T) {
 
 	_, err = h.handleGetHistoryForKey("key", "channel", "txid")
 	assert.ErrorContains(t, err, "cannot create response channel")
+}
+
+// splitKeyChaincode splits its first argument as a composite key, as a
+// chaincode that receives composite keys from its callers would.
+type splitKeyChaincode struct{}
+
+func (splitKeyChaincode) Init(ChaincodeStubInterface) *peer.Response { return Success(nil) }
+
+func (splitKeyChaincode) Invoke(stub ChaincodeStubInterface) *peer.Response {
+	objectType, attributes, err := stub.SplitCompositeKey(stub.GetStringArgs()[0])
+	if err != nil {
+		return Error(err.Error())
+	}
+	return Success([]byte(fmt.Sprintf("%s%q", objectType, attributes)))
+}
+
+func TestHandleTransactionSplitCompositeKey(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		key      string
+		expected *peer.Response
+	}{
+		{
+			name:     "composite key",
+			key:      "\x00object\x00attr1\x00attr2\x00",
+			expected: Success([]byte(`object["attr1" "attr2"]`)),
+		},
+		{
+			name:     "simple key",
+			key:      "simplekey",
+			expected: Error("not a composite key: no object type found"),
+		},
+		{
+			name:     "empty key",
+			key:      "",
+			expected: Error("not a composite key: no object type found"),
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			chatStream := &mock.PeerChaincodeStream{}
+			msgChan := make(chan *peer.ChaincodeMessage, 1)
+			chatStream.SendStub = func(msg *peer.ChaincodeMessage) error {
+				msgChan <- msg
+				return nil
+			}
+			handler := &Handler{
+				chatStream:       chatStream,
+				cc:               splitKeyChaincode{},
+				responseChannels: map[string]chan *peer.ChaincodeMessage{},
+				state:            ready,
+			}
+
+			payload, err := proto.Marshal(&peer.ChaincodeInput{Args: [][]byte{[]byte(test.key)}})
+			require.NoError(t, err)
+			err = handler.handleMessage(&peer.ChaincodeMessage{
+				Type:      peer.ChaincodeMessage_TRANSACTION,
+				Txid:      "tx-id",
+				ChannelId: "channel-id",
+				Payload:   payload,
+			}, nil)
+			require.NoError(t, err)
+
+			resp := <-msgChan
+			require.Equal(t, peer.ChaincodeMessage_COMPLETED, resp.GetType())
+			res := &peer.Response{}
+			require.NoError(t, proto.Unmarshal(resp.GetPayload(), res))
+			assert.True(t, proto.Equal(test.expected, res), "unexpected response %v", res)
+		})
+	}
 }

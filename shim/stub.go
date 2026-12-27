@@ -533,6 +533,9 @@ func splitCompositeKey(compositeKey string) (string, []string, error) {
 			componentIndex = i + 1
 		}
 	}
+	if len(components) == 0 {
+		return "", nil, errors.New("not a composite key: no object type found")
+	}
 	return components[0], components[1:], nil
 }
 

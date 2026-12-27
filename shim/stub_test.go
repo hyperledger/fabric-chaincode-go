@@ -239,6 +239,34 @@ func TestChaincodeStubGetTxTimestamp(t *testing.T) {
 	}
 }
 
+func TestSplitCompositeKey(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		key         string
+		objectType  string
+		attributes  []string
+		expectedErr string
+	}{
+		{key: "\x00object\x00attr1\x00attr2\x00", objectType: "object", attributes: []string{"attr1", "attr2"}},
+		{key: "\x00object\x00", objectType: "object", attributes: []string{}},
+		{key: "simplekey", expectedErr: "not a composite key: no object type found"},
+		{key: "\x00", expectedErr: "not a composite key: no object type found"},
+		{key: "", expectedErr: "not a composite key: no object type found"},
+	}
+
+	for _, tt := range tests {
+		objectType, attributes, err := (&ChaincodeStub{}).SplitCompositeKey(tt.key)
+		if tt.expectedErr != "" {
+			assert.EqualError(t, err, tt.expectedErr, "key %q", tt.key)
+			continue
+		}
+		require.NoError(t, err, "key %q", tt.key)
+		assert.Equal(t, tt.objectType, objectType)
+		assert.Equal(t, tt.attributes, attributes)
+	}
+}
+
 func TestGetMSPID(t *testing.T) {
 	_, err := GetMSPID()
 	assert.EqualError(t, err, "'CORE_PEER_LOCALMSPID' is not set")
